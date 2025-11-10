@@ -1,0 +1,77 @@
+
+# In[ ]:
+
+
+import argparse
+import gwpy
+import pylab as plt
+from gwpy.table import EventTable
+from gwtrigfind import find_trigger_files
+from subprocess import call, check_output
+
+# Define command-line arguments
+parser = argparse.ArgumentParser(description='Obtain omicron data for given GPS time range and SNR limits.')
+parser.add_argument('--snr_lowerlim', type=float, default=6.0, help='Lower SNR limit')
+parser.add_argument('--snr_upperlim', type=float, default=1000.0, help='Upper SNR limit')
+parser.add_argument('--central_freq_upperlim', type=float, default=1024, help='Upper central freq limit')
+
+# default GPS start and end times correspond to 4700s segment after GW200311_115853(gps = 1267963151.3).
+parser.add_argument('--gps_start_time', type=float, default=1267963300.0, help='GPS start time.')
+parser.add_argument('--gps_end_time', type=float, default=1267968000.0, help='GPS end time.')
+parser.add_argument('--min_gap_between_triggers', type=float, default=4, help='Upper central freq limit')
+
+# default saving arguments
+parser.add_argument('--outdir', type=str, default='/home/sougat.dasgupta/noise_study/real_o3_noise_segments/', help='Directory where table will be saved.')
+parser.add_argument('--label', type=str, default='table', help='Label used for naming table.')
+
+
+args = parser.parse_args()
+
+hostname_info = check_output("condor_q | grep -- '-- Schedd:' | awk '{print $3}'", shell=True, universal_newlines=True)
+cluster_info = hostname_info.split('.')[1]
+if cluster_info == "ligo-wa":
+    ifo = "H1"
+elif cluster_info == "ligo-la":
+    ifo = "L1"
+else:
+    raise Warning("This script can only be run on either LLO or LHO clusters. To obtain H1 related info, run on LHO; for L1 related info, run on LLO.")
+    
+# Fetching trigger files
+cache = find_trigger_files(ifo+":GDS-CALIB_STRAIN", "omicron", args.gps_start_time, args.gps_end_time)
+
+# Reading event table
+events = EventTable.read(cache, tablename='sngl_burst', columns=['peak', 'central_freq', 'duration', 'snr'])
+events = events.filter(str(args.gps_start_time)+'<peak<'+str(args.gps_end_time))
+
+# Filtering events based on SNR limits
+evt = events.filter(str(args.snr_lowerlim) + '<snr<' + str(args.snr_upperlim))
+
+# Filtering events with central frequency less than central_freq_upperlim (default=1024 Hz)
+evt = evt.filter('central_freq<'+str(args.central_freq_upperlim))
+
+#print(evt)
+
+# Initialize list to store selected events
+selected_events = EventTable(data=[[]]*4, names=['peak', 'central_freq', 'duration', 'snr'])
+
+if len(evt)==0:
+    print('No data found for given SNR thresholds and GPS times.')
+elif len(evt)==1:
+    selected_events = evt
+elif len(evt)==2:    
+    if evt['peak'][1] - evt['peak'][0] > args.min_gap_between_triggers:
+        selected_events = evt
+else:
+    # Iterate through events to find those with peak times differ by at least 4 seconds
+    for i in range(1, len(evt)-1):
+        prev_peak_time = evt['peak'][i-1]
+        current_peak_time = evt['peak'][i]
+        next_peak_time = evt['peak'][i+1]
+        if current_peak_time - prev_peak_time >= args.min_gap_between_triggers and next_peak_time - current_peak_time >= args.min_gap_between_triggers:
+            selected_events.add_row(vals=evt[i])
+
+
+# Save selected events
+#print(selected_events)
+selected_events.write(args.outdir + args.label + '.csv')
+
