@@ -1,0 +1,54 @@
+[input]
+trigtime=.....
+segment-start=.....
+seglen=8.0
+window=6.0
+srate=1024 
+flow=20
+ifo-list=["H1","L1"]
+dataseed=127
+
+[engine]
+install_path=/path
+bayeswave=%(install_path)s/BayesWave
+bayeswave_post=%(install_path)s/BayesWavePost
+megaplot=%(install_path)s/megaplot.py
+megasky=%(install_path)s/megasky.py
+bayeswave_clean_frame=%(install_path)s
+
+[datafind]
+frtype-list={/path to file}
+channel-list={/path to file}
+cache-files= {/path to file}
+url-type=file
+veto-categories=[1]
+
+[bayeswave_options]
+chainseed=
+Nchain=10
+glitchOnly=
+bayesLine= 
+noSplineEvidence = 
+noClean= 
+Nthreads=5
+Dmin=1
+Dmax=10
+glitchBuster =
+
+[bayeswave_post_options]
+0noise= 
+noClean= 
+glitchOnly=
+bayesLine= 
+
+[bayeswave_clean_frame_options]
+ifos=["H1", "L1"]
+clean-suffix=
+
+[condor]
+universe=
+checkpoint=
+transfer-files=True
+bayeswave-request-memory=
+bayeswave-request-disk=
+more
