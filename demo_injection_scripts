@@ -1,0 +1,180 @@
+from copy import deepcopy
+
+from bilby.core.result import read_in_result, Result
+from bilby.core.utils.random import seed
+from bilby.gw.detector import (
+    inject_signal_into_gwpy_timeseries,
+    Interferometer,
+    InterferometerList,
+    PowerSpectralDensity
+)
+from bilby.gw.source import lal_binary_black_hole
+from bilby.gw.waveform_generator import WaveformGenerator
+
+import pandas as pd
+
+from gwpy.timeseries import TimeSeries
+
+import yaml
+
+
+#These are cleaned strain channels:
+
+
+wd = /path to segments
+H1_segments_list = pd.read_csv(wd + "real_o3_noise_segments/" + "H1_final_32s_real_noise_chunks_info.csv")
+L1_segments_list = pd.read_csv(wd + "real_o3_noise_segments/" + "L1_final_32s_real_noise_chunks_info.csv")
+
+CHANNELS = {
+    "H1": "suitable channel",
+    "L1": "same"
+}
+
+#actual frame files, timeseries data from detectors
+FRAMES = {
+    "H1": "used gw_data_find for this",
+    "L1": "same"
+}
+
+#15 parameters for bbh model (max L) taken from ......
+INJECTION_PARAMETERS = {used max_L parameters
+}
+
+
+WAVEFORM_ARGUMENTS = {
+    "IMRPhenomXPHM-ST": {
+        "waveform_approximant": "IMRPhenomXPHM",
+        "PhenomXHMReleaseVersion": 122022,
+        "PhenomXPFinalSpinMod": 2,
+        "PhenomXPrecVersion": 320,
+        "reference_frequency": 20,
+        "minimum_frequency": 20,
+        "maximum_frequency": 1024
+    }
+}
+
+WAVEFORM_SETTINGS = {
+    "detectors": ["H1", "L1"],
+    "duration": 32.0,
+    "sampling_frequency": 4096.0,
+    "frequency_domain_source_model": lal_binary_black_hole
+}
+
+OUTDIR = "/path to outdir"
+
+OUTFILE = "parameter_sets.yaml"
+
+GENERATION_SEED = 231123
+
+SEGMENTS = {
+    "H1": (1267957959, 1267957991),
+    "L1": (1267957959, 1267957991)     #7th segment from both files
+}
+
+
+def generate_noise(ifo, start, end):
+    from gwpy.timeseries import TimeSeries
+     
+    data = TimeSeries.read(
+        FRAMES[ifo.name],
+        channel = CHANNELS[ifo.name],
+        start = start,
+        end = end
+    )
+    data = data.resample(WAVEFORM_SETTINGS["sampling_frequency"])
+    ifo.set_strain_data_from_gwpy_timeseries(data)
+
+    data = TimeSeries(
+        ifo.time_domain_strain,
+        t0=ifo.time_array[0],
+        dt=1./WAVEFORM_SETTINGS["sampling_frequency"],
+        channel=f"{ifo.name}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01"
+    )
+    return data
+    
+
+approximant = "IMRPhenomXPHM-ST"
+
+def generate_frame(params, plot = True):
+    """Generate injected frame for both detectors."""
+    seed(GENERATION_SEED)
+    
+    waveform_generator = WaveformGenerator(
+        duration=WAVEFORM_SETTINGS["duration"],
+        sampling_frequency=WAVEFORM_SETTINGS["sampling_frequency"],
+        frequency_domain_source_model=WAVEFORM_SETTINGS["frequency_domain_source_model"],
+        waveform_arguments=WAVEFORM_ARGUMENTS[approximant]
+    )
+    
+    ifos = InterferometerList(WAVEFORM_SETTINGS["detectors"])
+    #injected_data = {}
+
+    for ifo in ifos:
+        ifo.minimum_frequency = WAVEFORM_ARGUMENTS[approximant]["minimum_frequency"]
+        ifo.maximum_frequency = WAVEFORM_ARGUMENTS[approximant]["maximum_frequency"]
+        
+       	start, end = SEGMENTS[ifo.name]
+        params = deepcopy(INJECTION_PARAMETERS)
+        injection_time = start + 10  
+        params["geocent_time"] = injection_time
+        
+        
+       	data = generate_noise(ifo, start, end)
+        
+        data, _ = inject_signal_into_gwpy_timeseries(
+            data=data,
+            waveform_generator=waveform_generator,
+            parameters=deepcopy(params),
+            det=ifo.name,
+            power_spectral_density=None,
+            outdir=OUTDIR,
+            label=""
+        )
+        
+        # Save to dict
+        #injected_data[ifo.name] = data
+     
+        # Save GWF
+        gwf_path = f"{OUTDIR}/{ifo.name}_injection.gwf"
+        data.write(gwf_path)
+        print(f"Saved injected GWF to {gwf_path}")
+
+       	if plot: # Plot strain
+            plt_obj = data.plot()
+            plt_obj.savefig(f"{OUTDIR}/{ifo.name}_injection_strain.png")
+        
+
+            #q-transform
+            from gwpy.segments import Segment
+            new_data = data.whiten()
+            qgram = new_data.q_gram(
+                qrange=(4, 150),
+                search=Segment(params["geocent_time"], params["geocent_time"]+ WAVEFORM_SETTINGS["duration"]),
+                mismatch=0.35
+            )
+            qplot = qgram.tile(
+                "time",
+                "frequency",
+                "duration",
+                "bandwidth",
+                color="energy",
+            )
+            ax = qplot.gca()
+            ax.set_xscale("seconds")
+            ax.set_xlim(params["geocent_time"]-6, params["geocent_time"]+1)
+            ax.set_epoch(params["geocent_time"])
+            ax.set_yscale("log")
+            ax.set_ylim(16, 1024)
+            ax.set_ylabel("Frequency [Hz]")
+            ax.grid(True, axis="y", which="both")
+            from matplotlib import colormaps
+            cmap = colormaps["viridis"]
+            ax.colorbar(cmap=cmap.name, label="Normalised Energy", clim=[0, 50])
+            ax.set_facecolor(cmap(0))
+            qplot.savefig(f"{OUTDIR}/{ifo.name}_qtransform.png")
+            print(f"Saved Q-transform plot to {OUTDIR}/{ifo.name}_qtransform.png")
+
+    return data
+
+if __name__ == "__main__":
+    data = generate_frame(INJECTION_PARAMETERS, plot=True)
